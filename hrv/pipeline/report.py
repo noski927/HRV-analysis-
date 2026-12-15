@@ -27,7 +27,7 @@ class SummaryWriter:
         """Инициализирует писатель отчётов путём к итоговому файлу."""
         self._output_path = output_path
 
-    def write(self, reports: FileReport) -> None:
+    def write(self, reports: list[FileReport]) -> None:
         """Сохраняет сводный отчёт по всем файлам."""
         text = "".join(self._format_report(report) for report in reports)
         self._output_path.write_text(text, encoding="utf-8")

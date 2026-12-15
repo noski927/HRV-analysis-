@@ -29,8 +29,8 @@ class HRVPipeline:
         """Обрабатывает один файл и возвращает отчёт по нему."""
         logger.info("Обработка файла: {}", file_path.name)
         series = self._processor.prepare(file_path)
-        metrics = self._analyser.analyse(series)
-        self._visualizer.plot_all(series, file_path.stem, metrics)
+        metrics = self._analyser.analyse(list(series))
+        self._visualizer.plot_all(list(series), file_path.stem, metrics)
         return FileReport(
             file_name=file_path.name,
             n_read=len(self._processor.raw_data),
