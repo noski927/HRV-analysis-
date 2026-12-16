@@ -1,4 +1,10 @@
-"""HRV metrics calculation and physiological state interpretation."""
+"""Расчет показателей вариабельности сердечного ритма (ВСР).
+
+интерпретация физиологического состояния.
+"""
+
+
+from typing import Any
 
 import nolds
 import numpy as np
@@ -7,19 +13,14 @@ from hrv.pipeline.source.config import HRVConfig
 
 
 class HRVAnalyser:
-    """Calculate and interpret heart rate variability metrics."""
+    """Расчет и интерпретация показателей вариабельности сердечного ритма."""
 
-    ULF_BAND = HRVConfig.bands["ulf"]
-    VLF_BAND = HRVConfig.bands["vlf"]
-    LF_BAND = HRVConfig.bands["lf"]
-    HF_BAND = HRVConfig.bands["hf"]
+    BANDS = HRVConfig.bands
     HIST_BINS = HRVConfig.hist_bins
     MO = HRVConfig.m0
 
-    SDNN_LOW = HRVConfig.sdnn_low
-    SDNN_HIGH = HRVConfig.sdnn_high
-    INN_STRESS = HRVConfig.inn_stress
-    INN_RELAX = HRVConfig.inn_relax
+    SDNN = HRVConfig.sdnn_lh
+    INN = HRVConfig.inn_lh
 
     def calculate_time_domain(self, data: list) -> dict:
         """Calculate time-domain HRV metrics."""
@@ -36,37 +37,37 @@ class HRVAnalyser:
         }
 
     def calculate_geometric(self, data: list) -> dict:
-        """Calculate geometric HRV metrics."""
+        """Расчет геометрических показатели HRV."""
         y = np.asarray(data)
-        counts, _ = np.histogram(
-            y,
-            bins=range(
-                self.HIST_BINS[0],
-                self.HIST_BINS[1],
-                self.HIST_BINS[2],
-            ),
-        )
+        counts, _ = np.histogram(y,bins=HRVConfig.hist_bins)
         am0 = np.max(counts) / len(y) * 100
-        m0 = self.MO
         mx_dmn = np.count_nonzero(counts) * 50
-        stress_index = am0 / (2 * m0 * mx_dmn) * 1000000
+        stress_index = am0 / (2 * self.MO * mx_dmn) * (10**6)
         return {
             "am0": am0,
-            "m0": m0,
+            "m0": self.MO,
             "mx_dmn": mx_dmn,
             "stress_index": stress_index,
         }
 
-    def calculate_spectral(self, data: list) -> dict:
+    def band_power(self,power:np.ndarray, frequency:np.ndarray, band:tuple[float, float])->Any:
+        """Calculate spectral power within a given frequency band."""
+        return np.sum(power[(frequency >= band[0]) & (frequency < band[1])])
+
+
+    def calculate_spectral(self, data: list) -> Any:
         """Calculate spectral HRV metrics."""
         y = np.asarray(data)
         f_data = np.fft.fft((y - y.mean()) / y.max())
         frequency = np.fft.fftfreq(len(y))
         power = np.abs(f_data) ** 2
-        hf = np.sum(power[(frequency >= self.HF_BAND[0]) & (frequency < self.HF_BAND[1])])
-        lf = np.sum(power[(frequency >= self.LF_BAND[0]) & (frequency < self.LF_BAND[1])])
-        vlf = np.sum(power[(frequency >= self.VLF_BAND[0]) & (frequency < self.VLF_BAND[1])])
-        ulf = np.sum(power[(frequency >= self.ULF_BAND[0]) & (frequency <= self.ULF_BAND[1])])
+        spectral = {
+        name: self.band_power(power, frequency, band) for name, band in self.BANDS.items()}
+        hf = spectral["hf"]
+        lf = spectral["lf"]
+        vlf = spectral["vlf"]
+        ulf = spectral["ulf"]
+
         total = hf + lf + vlf + ulf
         x = y - y.mean()
         acf = np.correlate(x, x, mode="full")[x.size - 1 :] / np.sum(x**2)
@@ -90,20 +91,21 @@ class HRVAnalyser:
             "dfa": nolds.dfa(y),
         }
 
-    def interpret_state(self, sdnn: float, stress_index: float) -> str:
-        """Interpret physiological state based on HRV metrics."""
-        if sdnn < self.SDNN_LOW:
-            state = "сниженная вариабельность"
-        elif sdnn > self.SDNN_HIGH:
-            state = "нормальная вариабельность"
-        else:
-            state = "повышенная вариабельность"
+    def sdnn_state(self, sdnn: float) -> str:
+        """Interpret physiological state based on SDNN."""
+        if sdnn < self.SDNN[0]:
+            return "сниженная вариабельность"
+        if sdnn > self.SDNN[1]:
+            return "повышенная вариабельность"
+        return "нормальная вариабельность"
 
-        if stress_index > self.INN_STRESS:
-            state += ", напряжение"
-        elif stress_index < self.INN_RELAX:
-            state += ", расслабление"
-        return state
+    def stress_state(self,stress_index:float)->str:
+        """Interpret physiological state based on stress index."""
+        if stress_index > self.INN[1]:
+            return ", напряжение"
+        if stress_index < self.INN[0]:
+            return ", расслабление"
+        return ""
 
     def analyse(self, data: list) -> dict:
         """Perform comprehensive HRV analysis and return metrics."""
@@ -112,6 +114,9 @@ class HRVAnalyser:
         metrics.update(self.calculate_geometric(data))
         metrics.update(self.calculate_spectral(data))
         metrics.update(self.calculate_nonlinear(data))
-        metrics["state"] = self.interpret_state(metrics["sdnn"], metrics["stress_index"])
+        metrics["state"] = (
+        self.sdnn_state(metrics["sdnn"])
+        + self.stress_state(metrics["stress_index"])
+    )
 
         return metrics
